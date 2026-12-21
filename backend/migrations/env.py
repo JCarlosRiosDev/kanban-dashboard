@@ -1,7 +1,8 @@
-from alembic import context
-from sqlalchemy import create_engine
-from dotenv import load_dotenv
 import os
+
+from alembic import context
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
 
 load_dotenv(".env")
 with create_engine(os.environ["MIGRATION_DATABASE_URL"]).begin() as db:

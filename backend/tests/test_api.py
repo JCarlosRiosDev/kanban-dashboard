@@ -1,12 +1,16 @@
 """Pruebas sobre PostgreSQL y Mailpit aislados. Cada cuenta usa un correo único."""
 
-import re, time, httpx
+import re
+import time
 from uuid import uuid4
+
+import httpx
 from fastapi.testclient import TestClient
-from app.main import app
-from app.db import Store, engine
-from app.security import passwords
+
 from app.config import settings
+from app.db import Store, engine
+from app.main import app
+from app.security import passwords
 
 assert (
     settings.app_env == "development"
@@ -121,6 +125,7 @@ def team(a):
 
 def test_p04_p05_p06_p07(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+
     from app import mail
 
     a, c = account(), account()
@@ -168,3 +173,129 @@ def test_p04_p05_p06_p07(monkeypatch):
     assert (
         len(b.get("boards").json()) == 2 and b.get(t + "/revision").status_code == 200
     )
+
+
+def writer(c, t):
+    def write(path, data=None, method="POST", status=200, rev=None):
+        rev = rev or c.get(t + "/revision").json()["revision"]
+        r = c.request(
+            method, t + path, json=data, headers={"X-Board-Revision": str(rev)}
+        )
+        assert r.status_code == status, r.text
+        if r.content:
+            return r.json()
+
+    return write
+
+
+def test_p09_p10_p11_p12_p13_p17():
+    a = account()
+    t = team(a)
+    w = writer(a, t)
+
+    def board():
+        return a.get(t).json()
+
+    x, y, z = [c["id"] for c in board()["columns"]]
+    extra = w("/columns", dict(name="Extra"), status=201)["id"]
+    w("/columns/" + extra, dict(position=0), "PATCH")
+    assert board()["columns"][0]["id"] == extra
+    assert w("/columns/" + z, dict(name="Listo"), "PATCH")["is_done"]
+    w("/columns/" + z, None, "DELETE", 409)
+    w("/columns/" + y, dict(is_done=True), "PATCH")
+    w("/columns/" + z, None, "DELETE", 204)
+    paths = [
+        "/tasks/"
+        + w(
+            "/tasks",
+            dict(
+                column_id=x,
+                title=k,
+                description="Detalle",
+                priority="high",
+                due_date="2026-01-02",
+            ),
+            status=201,
+        )["id"]
+        for k in "ABC"
+    ]
+    p, q, r = paths
+    w("/columns/" + x, None, "DELETE", 409)
+    before = board()
+    w(p + "/move", dict(column_id=y, position=5), status=422)
+    assert board() == before
+    w(r + "/move", dict(column_id=x, position=0))
+    assert (
+        w(
+            q + "/move",
+            dict(column_id=y, position=0),
+            status=409,
+            rev=before["revision"],
+        )["error"]["code"]
+        == "STALE_BOARD"
+    )
+    w(q + "/move", dict(column_id=y, position=0))
+    assert [[v["title"] for v in col["tasks"]] for col in board()["columns"]] == [
+        [],
+        ["C", "A"],
+        ["B"],
+    ]
+    w(q, dict(due_date=None), "PATCH")
+    subs = [w(q + "/subtasks", dict(title=k), status=201)["id"] for k in "123"]
+    for uid in subs[:2]:
+        w(q + "/subtasks/" + uid, dict(completed=True), "PATCH")
+    assert (
+        sum(v["completed"] for v in board()["columns"][2]["tasks"][0]["subtasks"]) == 2
+    )
+    w(p + "/subtasks/" + subs[0], None, "DELETE", 404)
+    w(q + "/subtasks/" + subs[0], dict(title="Otro", completed=False), "PATCH")
+    w(q + "/subtasks/" + subs[1], None, "DELETE", 204)
+    w(q + "/archive", status=204)
+    assert len(a.get(t + "/archive").json()[0]["subtasks"]) == 2
+    w("/columns/" + x, dict(is_done=True), "PATCH")
+    w("/columns/" + y, None, "DELETE", 204)
+    restored = w(q + "/restore", dict(column_id=x))
+    assert restored["description"] == "Detalle" and restored["due_date"] is None
+    assert len(board()["columns"][1]["tasks"][-1]["subtasks"]) == 2
+    assert client().get(t).status_code == 401
+    assert (
+        "access-control-allow-origin"
+        not in a.get(t, headers={"Origin": "https://invalid.example"}).headers
+    )
+
+
+def test_p08_p14():
+    a, b, c = account(), account(), account()
+    t = team(a)
+    w = writer(a, t)
+    col = a.get(t).json()["columns"][0]["id"]
+    uid = b.get("me").json()["id"]
+    p = "/tasks/" + w("/tasks", dict(column_id=col, title="<img>"), status=201)["id"]
+    w(p, dict(assignee_id=uid), "PATCH", 422)
+    w(p, dict(assignee_id=c.get("me").json()["id"]), "PATCH", 422)
+    w(
+        p + "/move",
+        dict(column_id=c.get(team(c)).json()["columns"][0]["id"], position=0),
+        status=404,
+    )
+    for actor in [a, b]:
+        inv = a.post(
+            t + "/invitations", json={"email": b.get("me").json()["email"]}
+        ).json()
+        assert b.post("me/invitations/" + inv["id"] + "/accept").status_code == 200
+        writer(b, t)("/members/" + a.get("me").json()["id"], None, "DELETE", 403)
+        w(p, dict(assignee_id=uid), "PATCH")
+        q = (
+            "/tasks/"
+            + w(
+                "/tasks",
+                dict(column_id=col, title="Archivo", assignee_id=uid),
+                status=201,
+            )["id"]
+        )
+        w(q + "/archive", status=204)
+        writer(actor, t)("/members/" + uid, None, "DELETE", 204)
+        assert a.get(t).json()["columns"][0]["tasks"][0]["assignee_id"] is None
+        assert all(task["assignee_id"] is None for task in a.get(t + "/archive").json())
+        assert b.get(t).status_code == 404
+        writer(b, t)(p, dict(title="X"), "PATCH", 404, 1)

@@ -1,17 +1,19 @@
 """Tableros, miembros e invitaciones con aceptación explícita."""
 
 from uuid import UUID
+
 from fastapi import APIRouter, Depends
-from ..access import DB, USER, read, edit, own, team_owner, summary, bump
+
+from .. import mail
+from ..access import DB, USER, bump, edit, own, read, summary, team_owner
+from ..config import settings
+from ..schemas import Email, Named
 from ..security import fail
 from ..services import create_board
-from ..schemas import Named, Email
-from ..config import settings
-from .. import mail
 
 router = APIRouter()
 B = "/boards/{board_id}"
-I = B + "/invitations"
+INVITES = B + "/invitations"
 M = "/me/invitations"
 
 
@@ -64,7 +66,7 @@ def remove(user_id: UUID, b=Depends(edit), user=USER, db=DB):
         fail(404)
 
 
-@router.get(I)
+@router.get(INVITES)
 def history(b=Depends(read), user=USER, db=DB):
     own(b, user, True)
     rows = db.rows(
@@ -93,7 +95,7 @@ def deliver(db, b, user, inv):
     )
 
 
-@router.post(I, status_code=201)
+@router.post(INVITES, status_code=201)
 def invite(data: Email, b=Depends(team_owner), user=USER, db=DB):
     db.query_sql(
         "UPDATE invitations SET status='expired' WHERE board_id=:b AND expires_at<=clock_timestamp() AND status='pending'",
@@ -130,7 +132,7 @@ def pending(db, bid, i, email=None):
     return inv
 
 
-@router.post(I + "/{id}/resend", status_code=202)
+@router.post(INVITES + "/{id}/resend", status_code=202)
 def resend(id: UUID, b=Depends(team_owner), user=USER, db=DB):
     return deliver(db, b, user, pending(db, b.id, id))
 
@@ -141,7 +143,7 @@ def close(db, i, status):
     )
 
 
-@router.delete(I + "/{id}", status_code=204)
+@router.delete(INVITES + "/{id}", status_code=204)
 def revoke(id: UUID, b=Depends(team_owner), db=DB):
     close(db, pending(db, b.id, id).id, "revoked")
 

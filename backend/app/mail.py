@@ -2,7 +2,9 @@
 
 from email.message import EmailMessage
 from smtplib import SMTP
+
 import httpx
+
 from .config import settings as cfg
 
 

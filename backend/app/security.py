@@ -2,9 +2,11 @@
 
 from hashlib import sha256
 from secrets import token_urlsafe
+
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer
 from pwdlib import PasswordHash
+
 from .db import database
 
 passwords = PasswordHash.recommended()

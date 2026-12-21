@@ -1,13 +1,16 @@
 """API y errores públicos sin datos sensibles."""
 
-from fastapi import FastAPI, Depends
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException
-from sqlalchemy.exc import SQLAlchemyError, IntegrityError
+
 from .config import settings
 from .db import database
+from .routes import auth, boards, content
 
 app = FastAPI(title="Kanban")
 prefix = "/api/v1"
@@ -56,9 +59,46 @@ def ready(db=Depends(database, scope="function")):
     return health()
 
 
-from .routes import auth
-
 app.include_router(auth.router, prefix=prefix)
-from .routes import boards
 
 app.include_router(boards.router, prefix=prefix)
+
+app.include_router(content.router, prefix=prefix)
+
+
+def contract():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+    error = {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+            "error": {
+                "type": "object",
+                "required": ["message", "code"],
+                "properties": {
+                    "message": {"type": "string"},
+                    "code": {"type": "string"},
+                    "revision": {"type": "integer"},
+                },
+            }
+        },
+    }
+    for methods in schema["paths"].values():
+        for operation in methods.values():
+            for status in [401, 403, 404, 409, 410, 422, 429, 503]:
+                operation["responses"][str(status)] = {
+                    "description": "Error de solicitud",
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/Error"}
+                        }
+                    },
+                }
+    schema["components"]["schemas"]["Error"] = error
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = contract

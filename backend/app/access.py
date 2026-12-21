@@ -1,9 +1,11 @@
 """Autorización por tablero. El bloqueo precede a la consulta de membresía."""
 
 from uuid import UUID
+
 from fastapi import Depends, Header
-from .security import current, fail
+
 from .db import database
+from .security import current, fail
 
 DB = Depends(database, scope="function")
 USER = Depends(current)

@@ -1,9 +1,9 @@
 """Una transacción por solicitud y consultas parametrizadas."""
 
 from fastapi import Request
-
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+
 from .config import settings
 
 engine = create_engine(

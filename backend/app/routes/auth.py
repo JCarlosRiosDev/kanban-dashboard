@@ -1,12 +1,15 @@
 """Alta, verificación y recuperación con bloqueo por usuario."""
 
 from secrets import token_urlsafe
+
 from fastapi import APIRouter, Depends, Request
-from .. import schemas as s, mail
-from ..db import database
-from ..security import limit, current, digest, passwords, dummy, fail
-from ..services import create_board
+
+from .. import mail
+from .. import schemas as s
 from ..config import settings
+from ..db import database
+from ..security import current, digest, dummy, fail, limit, passwords
+from ..services import create_board
 
 router = APIRouter()
 generic = {"message": "Si corresponde, recibirás un correo."}
