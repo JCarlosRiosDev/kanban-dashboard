@@ -113,3 +113,58 @@ def test_p03():
         c.post("auth/login", json=dict(email=email, password=PW)).status_code
         for _ in range(6)
     ] == [401] * 5 + [429]
+
+
+def team(a):
+    return "boards/" + a.post("boards", json={"name": "Equipo"}).json()["id"]
+
+
+def test_p04_p05_p06_p07(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app import mail
+
+    a, c = account(), account()
+    p = "boards/" + a.get("boards").json()[0]["id"]
+    assert c.get(p + "/revision").status_code == 404
+    email = address()
+    data = dict(email=email)
+    assert a.post(p + "/invitations", json=data).status_code == 403
+    t = team(a)
+    team(a)
+    i = t + "/invitations"
+    with monkeypatch.context() as m:
+        m.setattr(mail, "send", lambda *args: "failed")
+        r = a.post(i, json=data).json()
+        assert r["delivery"] == "failed"
+    assert a.post(i + "/" + r["id"] + "/resend").json()["delivery"] == "sent"
+    assert a.post(i, json=data).status_code == 409
+    b = account(email)
+    assert b.get(t + "/revision").status_code == 404
+    path = "me/invitations/" + b.get("me/invitations").json()[0]["id"]
+    assert c.post(path + "/accept").status_code == 404
+    assert b.post(path + "/reject").status_code == 204
+    assert b.get(t + "/revision").status_code == 404
+    for expired in [False, True]:
+        uid = a.post(i, json=data).json()["id"]
+        if expired:
+            with Store(engine) as db:
+                db.query_sql(
+                    "update invitations set expires_at=now() where id=:id", id=uid
+                )
+                db.commit()
+        else:
+            assert a.delete(i + "/" + uid).status_code == 204
+        assert b.post("me/invitations/" + uid + "/accept").status_code == (
+            410 if expired else 409
+        )
+    uid = a.post(i, json=data).json()["id"]
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(
+            pool.map(
+                lambda _: b.post("me/invitations/" + uid + "/accept").status_code,
+                range(2),
+            )
+        ) == [200, 409]
+    assert (
+        len(b.get("boards").json()) == 2 and b.get(t + "/revision").status_code == 200
+    )

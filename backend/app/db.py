@@ -1,5 +1,7 @@
 """Una transacción por solicitud y consultas parametrizadas."""
 
+from fastapi import Request
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from .config import settings
@@ -28,7 +30,9 @@ class Store(Session):
         return [dict(row) for row in self.query_sql(sql, **params).mappings()]
 
 
-def database():
+def database(request: Request):
     with Store(engine) as db:
+        if request.method == "GET":
+            db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         yield db
         db.commit()

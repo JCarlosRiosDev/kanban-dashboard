@@ -59,3 +59,6 @@ def ready(db=Depends(database, scope="function")):
 from .routes import auth
 
 app.include_router(auth.router, prefix=prefix)
+from .routes import boards
+
+app.include_router(boards.router, prefix=prefix)
