@@ -51,6 +51,11 @@ def health():
 
 
 @app.get(prefix + "/ready")
-def ready(db=Depends(database)):
+def ready(db=Depends(database, scope="function")):
     db.one("SELECT 1")
     return health()
+
+
+from .routes import auth
+
+app.include_router(auth.router, prefix=prefix)
