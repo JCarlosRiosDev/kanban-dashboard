@@ -1,0 +1,9 @@
+/documentation/
+/Kanban/
+/Kanban_FastAPI_Codex.zip
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
