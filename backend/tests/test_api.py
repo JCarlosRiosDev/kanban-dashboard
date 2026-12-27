@@ -299,3 +299,52 @@ def test_p08_p14():
         assert all(task["assignee_id"] is None for task in a.get(t + "/archive").json())
         assert b.get(t).status_code == 404
         writer(b, t)(p, dict(title="X"), "PATCH", 404, 1)
+
+
+def test_p13_concurrent_edits():
+    from concurrent.futures import ThreadPoolExecutor
+
+    a = account()
+    t = team(a)
+    snapshot = a.get(t).json()
+
+    def submit(title):
+        return a.post(
+            t + "/tasks",
+            headers={"X-Board-Revision": str(snapshot["revision"])},
+            json={"title": title, "column_id": snapshot["columns"][0]["id"]},
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(submit, ["Uno", "Dos"]))
+    ok, conflict = sorted(responses, key=lambda r: r.status_code)
+    assert (ok.status_code, conflict.status_code) == (201, 409)
+    final = a.get(t).json()
+    assert (
+        final["revision"]
+        == snapshot["revision"] + 1
+        == conflict.json()["error"]["revision"]
+    )
+    assert [task["id"] for task in final["columns"][0]["tasks"]] == [ok.json()["id"]]
+
+
+def test_p17_preflight_and_redaction():
+    c = client()
+    headers = {
+        "Origin": settings.cors_origins.split(",")[0],
+        "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "authorization,content-type,x-board-revision",
+    }
+    r = c.options("boards", headers=headers)
+    assert (
+        r.status_code == 200
+        and r.headers["access-control-allow-origin"] == headers["Origin"]
+    )
+    assert (
+        c.options(
+            "boards", headers=headers | {"Origin": "https://external.example"}
+        ).status_code
+        == 400
+    )
+    r = c.post("auth/login", json={"email": "invalid", "password": PW, "role": "owner"})
+    assert r.status_code == 422 and PW not in r.text
